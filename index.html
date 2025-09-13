@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mon planificateur d'étude</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chargement de React et ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Chargement de Babel pour la syntaxe JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Chargement des modules Firebase et exposition sur l'objet window -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getFirestore, doc, collection, query, onSnapshot, addDoc, setDoc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        
+        window.initializeApp = initializeApp;
+        window.getAuth = getAuth;
+        window.signInWithCustomToken = signInWithCustomToken;
+        window.signInAnonymously = signInAnonymously;
+        window.getFirestore = getFirestore;
+        window.doc = doc;
+        window.collection = collection;
+        window.query = query;
+        window.onSnapshot = onSnapshot;
+        window.addDoc = addDoc;
+        window.setDoc = setDoc;
+        window.deleteDoc = deleteDoc;
+        window.updateDoc = updateDoc;
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // Accès aux modules globaux de React et Firebase
+        const { useState, useEffect } = React;
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Initialisation de Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        // Composant de l'en-tête et de la navigation
+        const Header = ({ title, currentPage, onNavigate, theme, toggleTheme, primaryColor }) => (
+          <header
+            className={`p-4 shadow-md rounded-b-lg flex items-center justify-between mb-6 ${
+              theme === 'dark' ? 'bg-gray-800 text-white' : 'bg-white text-gray-800'
+            }`}
+          >
+            <div className="flex space-x-4">
+              <button
+                onClick={() => onNavigate('home')}
+                className={`text-lg font-bold transition-colors ${currentPage === 'home' ? 'text-blue-600' : 'text-gray-500 hover:text-blue-600'}`}
+                style={{ color: currentPage === 'home' ? primaryColor : null }}
+              >
+                Accueil
+              </button>
+              <button
+                onClick={() => onNavigate('allNotes')}
+                className={`text-lg font-bold transition-colors ${currentPage === 'allNotes' ? 'text-blue-600' : 'text-gray-500 hover:text-blue-600'}`}
+                style={{ color: currentPage === 'allNotes' ? primaryColor : null }}
+              >
+                Mes notes
+              </button>
+              <button
+                onClick={() => onNavigate('planning')}
+                className={`text-lg font-bold transition-colors ${currentPage === 'planning' ? 'text-blue-600' : 'text-gray-500 hover:text-blue-600'}`}
+                style={{ color: currentPage === 'planning' ? primaryColor : null }}
+              >
+                Planning
+              </button>
+            </div>
+            <div className="flex items-center space-x-4">
+              <h1 className="text-2xl font-bold flex-grow text-center">
+                {title}
+              </h1>
+              <button
+                onClick={toggleTheme}
+                className="p-2 rounded-full"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {theme === 'dark' ? (
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-yellow-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+                  </svg>
+                ) : (
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </header>
+        );
+
+        // Composant pour la page d'accueil (liste des cours avec options d'édition)
+        const HomePage = ({ courses, onSelectCourse, onAddCourse, onEditCourse, onDeleteCourse, primaryColor }) => {
+          const [newCourseTitle, setNewCourseTitle] = useState('');
+          const [newCourseSchedule, setNewCourseSchedule] = useState('');
+          const [editingCourseId, setEditingCourseId] = useState(null);
+          const [editTitle, setEditTitle] = useState('');
+          const [editSchedule, setEditSchedule] = useState('');
+
+          const handleAddCourse = () => {
+            onAddCourse(newCourseTitle, newCourseSchedule);
+            setNewCourseTitle('');
+            setNewCourseSchedule('');
+          };
+
+          const startEdit = (course) => {
+            setEditingCourseId(course.id);
+            setEditTitle(course.title);
+            setEditSchedule(course.schedule);
+          };
+
+          const saveEdit = () => {
+            onEditCourse(editingCourseId, { title: editTitle, schedule: editSchedule });
+            setEditingCourseId(null);
+            setEditTitle('');
+            setEditSchedule('');
+          };
+
+          const cancelEdit = () => {
+            setEditingCourseId(null);
+          };
+
+          return (
+            <div className="flex flex-col h-full">
+              <h2 className="text-xl font-semibold mb-4">Mes cours</h2>
+              <div className="flex-grow overflow-y-auto pr-2">
+                {courses.length === 0 ? (
+                  <p className="text-center text-gray-500 my-4">Ajoute un cours pour commencer !</p>
+                ) : (
+                  courses.map((course) => (
+                    <div
+                      key={course.id}
+                      className="p-4 bg-white rounded-lg shadow-sm mb-3 flex justify-between items-center"
+                    >
+                      <div onClick={() => onSelectCourse(course.id)} className="flex-grow cursor-pointer">
+                        <h3 className="text-lg font-bold">{course.title}</h3>
+                        <p className="text-sm text-gray-600 mt-1">{course.schedule}</p>
+                      </div>
+                      <div className="flex space-x-2">
+                        <button
+                          onClick={() => startEdit(course)}
+                          className="p-2 rounded-full"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-white" viewBox="0 0 20 20" fill="currentColor">
+                            <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => onDeleteCourse(course.id)}
+                          className="bg-red-500 hover:bg-red-600 text-white p-2 rounded-full"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                            <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {editingCourseId !== null ? (
+                <div className="mt-6 p-4 bg-yellow-50 rounded-lg shadow-inner">
+                  <h3 className="font-semibold mb-2">Modifier le cours</h3>
+                  <input
+                    type="text"
+                    className="w-full p-2 mb-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-yellow-500"
+                    placeholder="Nouveau titre..."
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="w-full p-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-yellow-500"
+                    placeholder="Nouvel horaire..."
+                    value={editSchedule}
+                    onChange={(e) => setEditSchedule(e.target.value)}
+                  />
+                  <div className="flex justify-end space-x-2 mt-3">
+                    <button
+                      onClick={cancelEdit}
+                      className="p-2 bg-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-400 transition-colors"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      onClick={saveEdit}
+                      className="p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      Enregistrer
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-6 p-4 bg-gray-50 rounded-lg shadow-inner">
+                  <input
+                    type="text"
+                    className="w-full p-2 mb-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    style={{ '--tw-ring-color': primaryColor }}
+                    placeholder="Titre du cours..."
+                    value={newCourseTitle}
+                    onChange={(e) => setNewCourseTitle(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="w-full p-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    style={{ '--tw-ring-color': primaryColor }}
+                    placeholder="Horaire de révision (Ex: Lun 14h-16h)"
+                    value={newCourseSchedule}
+                    onChange={(e) => setNewCourseSchedule(e.target.value)}
+                  />
+                  <button
+                    onClick={handleAddCourse}
+                    className="w-full mt-3 p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Ajouter un cours
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        // Composant pour la page des notes (détails d'un cours)
+        const CourseNotesPage = ({ course, onAddNote, onDeleteNote, onAddPdf, onAddImage, onBack, primaryColor }) => {
+          const [newNoteText, setNewNoteText] = useState('');
+          const [newPdfUrl, setNewPdfUrl] = useState('');
+          const [newImageUrl, setNewImageUrl] = useState('');
+
+          // Fonction pour convertir le markdown simple en HTML
+          const renderMarkdown = (text) => {
+            let html = text;
+            html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+            html = html.replace(/\n/g, '<br />');
+            return { __html: html };
+          };
+
+          const handleAddNote = () => {
+            onAddNote(course.id, newNoteText);
+            setNewNoteText('');
+          };
+
+          const handleAddPdf = () => {
+            const fileName = newPdfUrl.split('/').pop();
+            onAddPdf(course.id, newPdfUrl, fileName);
+            setNewPdfUrl('');
+          };
+
+          const handleAddImage = () => {
+            onAddImage(course.id, newImageUrl);
+            setNewImageUrl('');
+          };
+
+          const formatText = (style) => {
+            const textarea = document.getElementById('note-editor');
+            const start = textarea.selectionStart;
+            const end = textarea.selectionEnd;
+            const selectedText = newNoteText.substring(start, end);
+            let formattedText = '';
+            
+            if (style === 'bold') {
+              formattedText = `**${selectedText}**`;
+            } else if (style === 'italic') {
+              formattedText = `*${selectedText}*`;
+            }
+
+            const newText = newNoteText.substring(0, start) + formattedText + newNoteText.substring(end);
+            setNewNoteText(newText);
+          };
+
+          return (
+            <div className="flex flex-col h-full">
+              <button
+                onClick={onBack}
+                className="text-lg font-bold mb-4"
+                style={{ color: primaryColor }}
+              >
+                &larr; Retour
+              </button>
+              <h2 className="text-2xl font-bold mb-2">{course.title}</h2>
+              <p className="text-md text-gray-600 mb-4">{course.schedule}</p>
+              
+              <h3 className="text-xl font-semibold mt-4 mb-2">Notes personnelles</h3>
+              <div className="flex flex-col flex-grow overflow-y-auto pr-2">
+                {course.notes.length === 0 ? (
+                  <p className="text-center text-gray-500 my-4">Aucune note pour ce cours.</p>
+                ) : (
+                  course.notes.map((note) => (
+                    <div key={note.id} className="p-3 bg-gray-100 rounded-lg mb-2 text-sm flex justify-between items-start">
+                      <div className="prose" dangerouslySetInnerHTML={renderMarkdown(note.text)}></div>
+                      <button
+                        onClick={() => onDeleteNote(course.id, note.id)}
+                        className="text-red-500 hover:text-red-700 font-bold ml-4"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="mt-6 p-4 rounded-lg shadow-inner flex flex-col" style={{ backgroundColor: primaryColor + '10' }}>
+                <div className="flex space-x-2 mb-2">
+                  <button onClick={() => formatText('bold')} className="p-2 font-bold text-lg rounded-md border border-gray-300 hover:bg-gray-200">B</button>
+                  <button onClick={() => formatText('italic')} className="p-2 italic text-lg rounded-md border border-gray-300 hover:bg-gray-200">I</button>
+                </div>
+                <textarea
+                  id="note-editor"
+                  className="flex-grow p-2 mb-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                  style={{ '--tw-ring-color': primaryColor }}
+                  placeholder="Écrire une nouvelle note..."
+                  value={newNoteText}
+                  onChange={(e) => setNewNoteText(e.target.value)}
+                  rows="4"
+                />
+                <button
+                  onClick={handleAddNote}
+                  className="w-full p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  Ajouter
+                </button>
+              </div>
+
+              <h3 className="text-xl font-semibold mt-6 mb-2">Fichiers PDF</h3>
+              <div className="flex flex-col">
+                {course.pdfs && course.pdfs.length > 0 ? (
+                  course.pdfs.map((pdf, index) => (
+                    <a key={index} href={pdf.url} target="_blank" rel="noopener noreferrer" className="p-2 bg-gray-200 rounded-lg mb-2 hover:underline" style={{ color: primaryColor }}>
+                      {pdf.name}
+                    </a>
+                  ))
+                ) : (
+                  <p className="text-sm text-gray-500 mb-2">Aucun PDF n'a été ajouté.</p>
+                )}
+              </div>
+              <div className="mt-2 p-4 rounded-lg shadow-inner flex" style={{ backgroundColor: primaryColor + '10' }}>
+                <input
+                  type="text"
+                  className="flex-grow p-2 mr-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  style={{ '--tw-ring-color': primaryColor }}
+                  placeholder="URL du PDF..."
+                  value={newPdfUrl}
+                  onChange={(e) => setNewPdfUrl(e.target.value)}
+                />
+                <button
+                  onClick={handleAddPdf}
+                  className="p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  Ajouter PDF
+                </button>
+              </div>
+
+              <h3 className="text-xl font-semibold mt-6 mb-2">Images</h3>
+              <div className="flex flex-col">
+                {course.images && course.images.length > 0 ? (
+                  course.images.map((image, index) => (
+                    <div key={index} className="mb-4">
+                      <img src={image.url} alt={`Image pour ${course.title}`} className="max-w-full rounded-lg shadow-md" />
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm text-gray-500 mb-2">Aucune image n'a été ajoutée.</p>
+                )}
+              </div>
+              <div className="mt-2 p-4 rounded-lg shadow-inner flex" style={{ backgroundColor: primaryColor + '10' }}>
+                <input
+                  type="text"
+                  className="flex-grow p-2 mr-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  style={{ '--tw-ring-color': primaryColor }}
+                  placeholder="URL de l'image..."
+                  value={newImageUrl}
+                  onChange={(e) => setNewImageUrl(e.target.value)}
+                />
+                <button
+                  onClick={handleAddImage}
+                  className="p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  Ajouter image
+                </button>
+              </div>
+            </div>
+          );
+        };
+
+        // Composant pour la page qui regroupe toutes les notes
+        const AllNotesPage = ({ courses }) => {
+          const allNotes = courses.flatMap(course => course.notes.map(note => ({
+            ...note,
+            courseTitle: course.title,
+          })));
+
+          const renderMarkdown = (text) => {
+            let html = text;
+            html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+            html = html.replace(/\n/g, '<br />');
+            return { __html: html };
+          };
+
+          return (
+            <div className="flex flex-col h-full">
+              <h2 className="text-2xl font-bold mb-4">Toutes mes notes</h2>
+              <div className="flex flex-col flex-grow overflow-y-auto pr-2">
+                {allNotes.length === 0 ? (
+                  <p className="text-center text-gray-500 my-4">Aucune note n'a été ajoutée pour le moment.</p>
+                ) : (
+                  allNotes.map((note) => (
+                    <div key={note.id} className="p-4 bg-white rounded-lg shadow-sm mb-3">
+                      <p className="text-sm font-bold text-gray-900 mb-1">
+                        Note pour : {note.courseTitle}
+                      </p>
+                      <div className="prose" dangerouslySetInnerHTML={renderMarkdown(note.text)}></div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          );
+        };
+
+        // Composant pour la page du planning
+        const PlanningPage = ({ reminders, onAddReminder, onRemoveReminder, goals, onAddGoal, onToggleGoal, primaryColor }) => {
+          const [newReminderText, setNewReminderText] = useState('');
+          const [newGoalText, setNewGoalText] = useState('');
+
+          const today = new Date();
+          const currentMonth = today.getMonth();
+          const currentYear = today.getFullYear();
+          const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+          const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
+          const daysOfWeek = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+          const blankDays = Array(firstDayOfMonth).fill(null);
+          const calendarDays = [...blankDays, ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
+
+          const studyData = [
+            { day: 'Lun', hours: 4 },
+            { day: 'Mar', hours: 2 },
+            { day: 'Mer', hours: 5 },
+            { day: 'Jeu', hours: 3 },
+            { day: 'Ven', hours: 6 },
+            { day: 'Sam', hours: 8 },
+            { day: 'Dim', hours: 1 },
+          ];
+
+          const handleAddReminder = () => {
+            onAddReminder(newReminderText);
+            setNewReminderText('');
+          };
+
+          const handleAddGoal = () => {
+            onAddGoal(newGoalText);
+            setNewGoalText('');
+          };
+
+          return (
+            <div className="flex flex-col h-full">
+              <h2 className="text-2xl font-bold mb-4">Planning des révisions</h2>
+
+              <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
+                <h3 className="text-lg font-semibold text-center mb-4">
+                  Suivi de la semaine
+                </h3>
+                <div className="flex justify-around items-end h-32">
+                  {studyData.map((data, index) => (
+                    <div key={index} className="flex flex-col items-center">
+                      <div
+                        className="w-8 rounded-t-full transition-all duration-300"
+                        style={{ height: `${data.hours * 10}px`, backgroundColor: primaryColor }}
+                      ></div>
+                      <span className="text-sm mt-2 text-gray-600">{data.day}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
+                <h3 className="text-lg font-semibold text-center mb-4">
+                  {new Date(currentYear, currentMonth).toLocaleString('fr-FR', { month: 'long', year: 'numeric' })}
+                </h3>
+                <div className="grid grid-cols-7 gap-1 text-center font-bold text-sm text-gray-500 mb-2">
+                  {daysOfWeek.map(day => <span key={day}>{day}</span>)}
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {calendarDays.map((day, index) => (
+                    <div
+                      key={index}
+                      className={`p-2 rounded-full font-medium ${day === today.getDate() ? 'text-white' : ''}`}
+                      style={{ backgroundColor: day === today.getDate() ? primaryColor : 'transparent' }}
+                    >
+                      {day}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex-grow flex flex-col bg-white rounded-lg shadow-sm p-4 mb-4">
+                <h3 className="text-lg font-semibold mb-4">Objectifs</h3>
+                <div className="flex-grow overflow-y-auto pr-2">
+                  {goals.length === 0 ? (
+                    <p className="text-center text-gray-500 my-4">Aucun objectif fixé.</p>
+                  ) : (
+                    goals.map(goal => (
+                      <div
+                        key={goal.id}
+                        className="p-3 bg-gray-100 rounded-lg mb-2 flex justify-between items-center"
+                      >
+                        <span className={`text-sm ${goal.completed ? 'line-through text-gray-500' : ''}`}>{goal.text}</span>
+                        <input
+                          type="checkbox"
+                          checked={goal.completed}
+                          onChange={() => onToggleGoal(goal.id, !goal.completed)}
+                          className="form-checkbox h-5 w-5 rounded"
+                          style={{ color: primaryColor }}
+                        />
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="mt-4 flex">
+                  <input
+                    type="text"
+                    className="flex-grow p-2 mr-2 rounded border border-gray-300 focus:outline-none focus:ring-2"
+                    style={{ '--tw-ring-color': primaryColor }}
+                    placeholder="Nouvel objectif..."
+                    value={newGoalText}
+                    onChange={(e) => setNewGoalText(e.target.value)}
+                  />
+                  <button
+                    onClick={handleAddGoal}
+                    className="p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Ajouter
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-grow flex flex-col bg-white rounded-lg shadow-sm p-4">
+                <h3 className="text-lg font-semibold mb-4">Rappels</h3>
+                <div className="flex-grow overflow-y-auto pr-2">
+                  {reminders.length === 0 ? (
+                    <p className="text-center text-gray-500 my-4">Aucun rappel programmé.</p>
+                  ) : (
+                    reminders.map(reminder => (
+                      <div
+                        key={reminder.id}
+                        className="p-3 bg-gray-100 rounded-lg mb-2 flex justify-between items-center"
+                      >
+                        <span className="text-sm">{reminder.text}</span>
+                        <button
+                          onClick={() => onRemoveReminder(reminder.id)}
+                          className="text-red-500 hover:text-red-700 font-bold"
+                        >
+                          &times;
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="mt-4 flex">
+                  <input
+                    type="text"
+                    className="flex-grow p-2 mr-2 rounded border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    style={{ '--tw-ring-color': primaryColor }}
+                    placeholder="Nouveau rappel..."
+                    value={newReminderText}
+                    onChange={(e) => setNewReminderText(e.target.value)}
+                  />
+                  <button
+                    onClick={handleAddReminder}
+                    className="p-2 text-white font-semibold rounded-lg hover:opacity-80 transition-colors"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Ajouter
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        };
+
+        // Composant principal de l'application
+        const App = () => {
+          const [courses, setCourses] = useState([]);
+          const [reminders, setReminders] = useState([]);
+          const [goals, setGoals] = useState([]);
+          const [activeCourseId, setActiveCourseId] = useState(null);
+          const [currentPage, setCurrentPage] = useState('home');
+          const [theme, setTheme] = useState('light');
+          const [primaryColor, setPrimaryColor] = useState('#2563EB');
+          const [userId, setUserId] = useState(null);
+          const [showConfirm, setShowConfirm] = useState(false);
+          const [confirmCallback, setConfirmCallback] = useState(null);
+          
+          useEffect(() => {
+            console.log("Firebase config:", firebaseConfig);
+          }, []);
+
+          const toggleTheme = () => {
+            setTheme(theme === 'light' ? 'dark' : 'light');
+          };
+
+          useEffect(() => {
+            const authenticate = async () => {
+              try {
+                if (initialAuthToken) {
+                  await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                  await signInAnonymously(auth);
+                }
+                setUserId(auth.currentUser?.uid || 'anonymous');
+                console.log("User ID:", auth.currentUser?.uid || 'anonymous');
+              } catch (error) {
+                console.error('Erreur d\'authentification Firebase:', error);
+                setUserId('anonymous');
+              }
+            };
+            authenticate();
+          }, []);
+
+          useEffect(() => {
+            if (!userId) return;
+            const coursesCol = collection(db, 'artifacts', appId, 'users', userId, 'courses');
+            const q = query(coursesCol);
+            const unsubscribe = onSnapshot(q, (snapshot) => {
+              const coursesData = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data()
+              }));
+              setCourses(coursesData);
+            }, (error) => {
+              console.error("Erreur de récupération des cours :", error);
+            });
+            return () => unsubscribe();
+          }, [userId]);
+
+          useEffect(() => {
+            if (!userId) return;
+            const remindersCol = collection(db, 'artifacts', appId, 'users', userId, 'reminders');
+            const q = query(remindersCol);
+            const unsubscribe = onSnapshot(q, (snapshot) => {
+              const remindersData = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data()
+              }));
+              setReminders(remindersData);
+            }, (error) => {
+              console.error("Erreur de récupération des rappels :", error);
+            });
+            return () => unsubscribe();
+          }, [userId]);
+
+          useEffect(() => {
+            if (!userId) return;
+            const goalsCol = collection(db, 'artifacts', appId, 'users', userId, 'goals');
+            const q = query(goalsCol);
+            const unsubscribe = onSnapshot(q, (snapshot) => {
+              const goalsData = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data()
+              }));
+              setGoals(goalsData);
+            }, (error) => {
+              console.error("Erreur de récupération des objectifs :", error);
+            });
+            return () => unsubscribe();
+          }, [userId]);
+
+          const addCourse = async (title, schedule) => {
+            if (title.trim() === '' || !userId) return;
+            const coursesCol = collection(db, 'artifacts', appId, 'users', userId, 'courses');
+            try {
+              await addDoc(coursesCol, {
+                title,
+                schedule,
+                notes: [],
+                pdfs: [],
+                images: []
+              });
+            } catch (error) {
+              console.error("Erreur lors de l'ajout du cours:", error);
+            }
+          };
+
+          const editCourse = async (id, newData) => {
+            if (!userId) return;
+            const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', id);
+            try {
+              await updateDoc(courseDocRef, newData);
+            } catch (error) {
+              console.error("Erreur lors de la modification du cours:", error);
+            }
+          };
+
+          const deleteCourse = (id) => {
+            setShowConfirm(true);
+            setConfirmCallback(async () => {
+              if (!userId) return;
+              const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', id);
+              try {
+                await deleteDoc(courseDocRef);
+              } catch (error) {
+                console.error("Erreur lors de la suppression du cours:", error);
+              }
+            });
+          };
+          
+          const addNote = async (courseId, text) => {
+            if (text.trim() === '' || !userId) return;
+            const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', courseId);
+            const courseData = courses.find(c => c.id === courseId);
+            if (courseData) {
+              const updatedNotes = [...courseData.notes, { id: crypto.randomUUID(), text, timestamp: Date.now() }];
+              try {
+                await updateDoc(courseDocRef, { notes: updatedNotes });
+              } catch (error) {
+                console.error("Erreur lors de l'ajout de la note:", error);
+              }
+            }
+          };
+          
+          const onDeleteNote = async (courseId, noteId) => {
+            if (!userId) return;
+            const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', courseId);
+            const courseData = courses.find(c => c.id === courseId);
+            if (courseData) {
+              const updatedNotes = courseData.notes.filter(note => note.id !== noteId);
+              try {
+                await updateDoc(courseDocRef, { notes: updatedNotes });
+              } catch (error) {
+                console.error("Erreur lors de la suppression de la note:", error);
+              }
+            }
+          };
+
+          const addPdf = async (courseId, pdfUrl, pdfName) => {
+            if (pdfUrl.trim() === '' || !userId) return;
+            const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', courseId);
+            const courseData = courses.find(c => c.id === courseId);
+            if (courseData) {
+              const updatedPdfs = [...(courseData.pdfs || []), { name: pdfName, url: pdfUrl, id: crypto.randomUUID() }];
+              try {
+                await updateDoc(courseDocRef, { pdfs: updatedPdfs });
+              } catch (error) {
+                console.error("Erreur lors de l'ajout du PDF:", error);
+              }
+            }
+          };
+
+          const addImage = async (courseId, imageUrl) => {
+            if (imageUrl.trim() === '' || !userId) return;
+            const courseDocRef = doc(db, 'artifacts', appId, 'users', userId, 'courses', courseId);
+            const courseData = courses.find(c => c.id === courseId);
+            if (courseData) {
+              const updatedImages = [...(courseData.images || []), { url: imageUrl, id: crypto.randomUUID() }];
+              try {
+                await updateDoc(courseDocRef, { images: updatedImages });
+              } catch (error) {
+                console.error("Erreur lors de l'ajout de l'image:", error);
+              }
+            }
+          };
+
+          const addReminder = async (text) => {
+            if (text.trim() === '' || !userId) return;
+            const remindersCol = collection(db, 'artifacts', appId, 'users', userId, 'reminders');
+            try {
+              await addDoc(remindersCol, {
+                text,
+                createdAt: Date.now(),
+              });
+            } catch (error) {
+              console.error("Erreur lors de l'ajout du rappel:", error);
+            }
+          };
+
+          const removeReminder = async (id) => {
+            if (!userId) return;
+            const reminderDocRef = doc(db, 'artifacts', appId, 'users', userId, 'reminders', id);
+            try {
+              await deleteDoc(reminderDocRef);
+            } catch (error) {
+              console.error("Erreur lors de la suppression du rappel:", error);
+            }
+          };
+
+          const addGoal = async (text) => {
+            if (text.trim() === '' || !userId) return;
+            const goalsCol = collection(db, 'artifacts', appId, 'users', userId, 'goals');
+            try {
+              await addDoc(goalsCol, {
+                text,
+                completed: false,
+                createdAt: Date.now(),
+              });
+            } catch (error) {
+              console.error("Erreur lors de l'ajout de l'objectif:", error);
+            }
+          };
+
+          const toggleGoal = async (id, completed) => {
+            if (!userId) return;
+            const goalDocRef = doc(db, 'artifacts', appId, 'users', userId, 'goals', id);
+            try {
+              await updateDoc(goalDocRef, { completed });
+            } catch (error) {
+              console.error("Erreur lors de la mise à jour de l'objectif:", error);
+            }
+          };
+
+          const renderContent = () => {
+            if (!userId) {
+              return <div className="text-center py-8">Chargement de l'application...</div>;
+            }
+            switch (currentPage) {
+              case 'home':
+                return (
+                  <HomePage
+                    courses={courses}
+                    onSelectCourse={(id) => {
+                      setActiveCourseId(id);
+                      setCurrentPage('courseNotes');
+                    }}
+                    onAddCourse={addCourse}
+                    onEditCourse={editCourse}
+                    onDeleteCourse={deleteCourse}
+                    primaryColor={primaryColor}
+                  />
+                );
+              case 'courseNotes':
+                const activeCourse = courses.find(course => course.id === activeCourseId);
+                if (!activeCourse) {
+                  setCurrentPage('home');
+                  return null;
+                }
+                return (
+                  <CourseNotesPage
+                    course={activeCourse}
+                    onAddNote={addNote}
+                    onDeleteNote={onDeleteNote}
+                    onAddPdf={addPdf}
+                    onAddImage={addImage}
+                    onBack={() => {
+                      setActiveCourseId(null);
+                      setCurrentPage('home');
+                    }}
+                    primaryColor={primaryColor}
+                  />
+                );
+              case 'allNotes':
+                return <AllNotesPage courses={courses} />;
+              case 'planning':
+                return (
+                  <PlanningPage
+                    reminders={reminders}
+                    onAddReminder={addReminder}
+                    onRemoveReminder={removeReminder}
+                    goals={goals}
+                    onAddGoal={addGoal}
+                    onToggleGoal={toggleGoal}
+                    primaryColor={primaryColor}
+                  />
+                );
+              default:
+                return null;
+            }
+          };
+
+          return (
+            <div className={`min-h-screen p-8 flex flex-col items-center transition-colors ${theme === 'dark' ? 'bg-gray-900 text-gray-100' : 'bg-gray-100 text-gray-800'}`}>
+              <style>{`
+                @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+                body {
+                  font-family: 'Inter', sans-serif;
+                }
+              `}</style>
+              <div className={`w-full max-w-2xl rounded-xl shadow-lg p-6 min-h-[70vh] flex flex-col transition-colors ${theme === 'dark' ? 'bg-gray-800' : 'bg-white'}`}>
+                <Header
+                  title="Mon planificateur"
+                  currentPage={currentPage}
+                  onNavigate={(page) => {
+                    setCurrentPage(page);
+                    setActiveCourseId(null);
+                  }}
+                  theme={theme}
+                  toggleTheme={toggleTheme}
+                  primaryColor={primaryColor}
+                />
+                <div className="flex justify-center items-center my-4 space-x-2">
+                  <label htmlFor="color-picker" className="text-sm">Couleur d'accentuation :</label>
+                  <input
+                    type="color"
+                    id="color-picker"
+                    value={primaryColor}
+                    onChange={(e) => setPrimaryColor(e.target.value)}
+                    className="w-8 h-8 rounded-full border-none cursor-pointer"
+                  />
+                </div>
+                <main className="flex-grow flex flex-col">
+                  {renderContent()}
+                </main>
+              </div>
+              <div className="text-center text-xs text-gray-400 mt-4">
+                ID utilisateur : {userId}
+              </div>
+
+              {/* Modale de confirmation personnalisée */}
+              {showConfirm && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4">
+                  <div className={`p-6 rounded-lg shadow-xl w-full max-w-sm ${theme === 'dark' ? 'bg-gray-800 text-white' : 'bg-white text-gray-800'}`}>
+                    <h3 className="text-lg font-bold mb-4">Confirmation</h3>
+                    <p className="mb-6">Es-tu sûr de vouloir supprimer cet élément ? Cette action est irréversible.</p>
+                    <div className="flex justify-end space-x-4">
+                      <button
+                        onClick={() => {
+                          setShowConfirm(false);
+                          setConfirmCallback(null);
+                        }}
+                        className="p-2 bg-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-400"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (confirmCallback) {
+                            confirmCallback();
+                          }
+                          setShowConfirm(false);
+                          setConfirmCallback(null);
+                        }}
+                        className="p-2 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600"
+                      >
+                        Confirmer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+
+    </script>
+</body>
+</html>
